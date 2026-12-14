@@ -179,6 +179,78 @@ async function sendTxtMessage({
   return true;
 }
 
+// ---------- Telegram backup sender (set TG_TOKEN and TG_CHAT_ID in Railway) ----------
+// IS_WHATSAPP_ENABLE: default true (WhatsApp only). Set to false/0/no/off to use Telegram only.
+const IS_WHATSAPP_ENABLE = !["false", "0", "no", "off"].includes(
+  String(process.env.IS_WHATSAPP_ENABLE ?? "true")
+    .replace(/["']/g, "")
+    .trim()
+    .toLowerCase(),
+);
+console.log(`📎 IS_WHATSAPP_ENABLE=${IS_WHATSAPP_ENABLE} (false = Telegram)`);
+
+const TG_TOKEN = process.env.TG_TOKEN;
+const TG_CHAT_ID = process.env.TG_CHAT_ID;
+
+async function sendToTelegram({
+  source,
+  headline,
+  tweetText,
+  articleText,
+  messageBody,
+}) {
+  if (!TG_TOKEN || !TG_CHAT_ID) {
+    console.log(
+      "⚠️ Telegram not configured (TG_TOKEN / TG_CHAT_ID missing) — skipping.",
+    );
+    return false;
+  }
+  const api = `https://api.telegram.org/bot${TG_TOKEN}`;
+  try {
+    let res;
+    if (SEND_VIA_TXT && articleText) {
+      const content = buildTxtContent({
+        tweetText,
+        headline,
+        source,
+        articleText,
+      });
+      const pdfBuffer = await buildPdfBuffer(content);
+      const slug =
+        String(headline || "article")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "article";
+      const form = new FormData();
+      form.append("chat_id", String(TG_CHAT_ID));
+      form.append("caption", messageBody.slice(0, 1024));
+      form.append(
+        "document",
+        new Blob([pdfBuffer], { type: "application/pdf" }),
+        `${String(source).toLowerCase()}-${slug}.pdf`,
+      );
+      res = await fetch(`${api}/sendDocument`, { method: "POST", body: form });
+    } else {
+      res = await fetch(`${api}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: TG_CHAT_ID,
+          text: messageBody.slice(0, 4096),
+        }),
+      });
+    }
+    const data = await res.json();
+    if (!data.ok) throw new Error(`${data.error_code} ${data.description}`);
+    console.log(`✅ Sent ${source} draft to Telegram`);
+    return true;
+  } catch (e) {
+    console.log(`❌ Telegram send failed for ${source}:`, e?.message || e);
+    return false;
+  }
+}
+
 export async function sendTweetDraftToWhatsApp(draft) {
   const {
     source = "?",
@@ -207,14 +279,25 @@ export async function sendTweetDraftToWhatsApp(draft) {
     `\n===== TWEET FOR MANUAL POST (${source}, ${tweetText.length} chars) =====\n${tweetText}\n===== END TWEET =====\n`,
   );
 
+  const messageBody = `${tweetText}\n\n[${score ?? "n/a"}][${source}] article:${articleText.length} | tweet:${tweetText.length} | generator: ${generator}`;
+
+  // Switch: IS_WHATSAPP_ENABLE=false sends to Telegram only
+  if (!IS_WHATSAPP_ENABLE) {
+    return sendToTelegram({
+      source,
+      headline,
+      tweetText,
+      articleText,
+      messageBody,
+    });
+  }
+
   if (!client || !FROM || !TO) {
     console.log(
       "⚠️ WhatsApp not configured — skipping send, draft was only logged to console.",
     );
     return false;
   }
-
-  const messageBody = `${tweetText}\n\n[${score ?? "n/a"}][${source}] article:${articleText.length} | tweet:${tweetText.length} | generator: ${generator}`;
 
   let pdfTried = false;
   if (SEND_VIA_TXT && articleText && !imageUrl && messageBody.length <= 1000) {
