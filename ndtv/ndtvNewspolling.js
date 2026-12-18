@@ -150,7 +150,7 @@ export async function ndtvNewspolling() {
         }
       }
 
-      if (!parsed?.headline || !parsed?.body || parsed.body.length < 30) {
+      if (!parsed?.headline || !parsed?.body || parsed.body.length < 300) {
         console.warn("⚠️ No usable NDTV body, skipping article");
         STATE.ndtv.seen[cleanLink] = Date.now();
         continue;

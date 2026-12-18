@@ -31,6 +31,7 @@ export function parseNDTVArticle(html) {
         paragraphs.push(text);
       }
     });
+    if (paragraphs.length >= 2) break;
   }
 
   // 🆕 TABLE PARSING START
