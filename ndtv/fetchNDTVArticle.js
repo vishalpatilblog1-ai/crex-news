@@ -14,6 +14,51 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function fetchViaFallback(url) {
+  const attempts = [];
+  const key = process.env.SCRAPER_API_KEY; // optional paid proxy, India IP
+  if (key) {
+    attempts.push({
+      name: "scraperapi",
+      url: `https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&country_code=in&url=${encodeURIComponent(url)}`,
+      headers: {},
+    });
+  }
+  attempts.push({
+    name: "jina",
+    url: `https://r.jina.ai/${url}`,
+    headers: { "X-Return-Format": "html" },
+  });
+
+  for (const a of attempts) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 25000);
+      const res = await fetch(a.url, {
+        headers: a.headers,
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        console.warn(`⚠️ NDTV fallback ${a.name} status ${res.status}`);
+        continue;
+      }
+      const html = await res.text();
+      if (html && html.length > 2000) {
+        console.log(`✅ NDTV fetched via ${a.name}`);
+        return html;
+      }
+      console.warn(
+        `⚠️ NDTV fallback ${a.name} short body (${html ? html.length : 0})`,
+      );
+    } catch (err) {
+      // never log a.url, it can contain the API key
+      console.warn(`⚠️ NDTV fallback ${a.name} failed: ${err.name}`);
+    }
+  }
+  return null;
+}
+
 export async function fetchNDTVArticle(url) {
   const maxRetries = 3;
 
@@ -45,8 +90,10 @@ export async function fetchNDTVArticle(url) {
       if (res.status === 403) {
         console.warn(`⚠️ NDTV 403 on attempt ${attempt}/${maxRetries}`);
         if (attempt === maxRetries) {
+          const html = await fetchViaFallback(url);
+          if (html) return html;
           throw new Error(
-            `Failed to fetch article after ${maxRetries} attempts: 403 Forbidden`
+            `Failed to fetch article after ${maxRetries} attempts: 403 Forbidden`,
           );
         }
         continue;
@@ -60,7 +107,7 @@ export async function fetchNDTVArticle(url) {
     } catch (err) {
       if (attempt === maxRetries) throw err;
       console.warn(
-        `⚠️ fetchNDTVArticle attempt ${attempt} failed: ${err.message}`
+        `⚠️ fetchNDTVArticle attempt ${attempt} failed: ${err.message}`,
       );
     }
   }
